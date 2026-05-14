@@ -1,0 +1,14 @@
+build/
+__pycache__/
+*.py[cod]
+*.o
+*.so
+*.bin
+*.tmp
+*.swp
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+results/
+tmp/
