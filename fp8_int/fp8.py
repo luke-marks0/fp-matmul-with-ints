@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import cache
 
 
 def safe_ldexp(value: int | float, exp: int) -> float:
@@ -81,6 +82,52 @@ class Fp8Format:
             codes.append(code)
         return codes
 
+    def finite_codebook(self) -> tuple[tuple[int, float], ...]:
+        return _finite_codebook(self)
+
+    def quantize(self, value: float) -> int:
+        if math.isnan(value):
+            sign = 1 if math.copysign(1.0, value) < 0 else 0
+            exp_mask = (1 << self.exp_bits) - 1
+            mant_mask = (1 << self.mant_bits) - 1
+            return (sign << 7) | (exp_mask << self.mant_bits) | mant_mask
+
+        if value == 0.0:
+            return 0x80 if math.copysign(1.0, value) < 0 else 0x00
+
+        if math.isinf(value):
+            if value < 0:
+                return min(
+                    (
+                        (code, decoded)
+                        for code, decoded in self.finite_codebook()
+                        if decoded < 0.0
+                    ),
+                    key=lambda item: item[1],
+                )[0]
+            return max(
+                (
+                    (code, decoded)
+                    for code, decoded in self.finite_codebook()
+                    if decoded > 0.0
+                ),
+                key=lambda item: item[1],
+            )[0]
+
+        best_code = 0
+        best_distance = math.inf
+        best_even = 1
+        for code, decoded in self.finite_codebook():
+            distance = abs(decoded - value)
+            even = code & 1
+            if distance < best_distance or (
+                distance == best_distance and even < best_even
+            ):
+                best_code = code
+                best_distance = distance
+                best_even = even
+        return best_code
+
     def exact_scale_exp(self) -> int:
         exps = [self.decode(code).exp for code in self.finite_codes(nonzero=True)]
         if not exps:
@@ -99,6 +146,11 @@ class Fp8Format:
         if value.is_zero:
             return "-0" if value.sign else "0"
         return f"{value.to_float():.8g}"
+
+
+@cache
+def _finite_codebook(fmt: Fp8Format) -> tuple[tuple[int, float], ...]:
+    return tuple((code, fmt.decode(code).to_float()) for code in fmt.finite_codes())
 
 
 FORMATS: dict[str, Fp8Format] = {
